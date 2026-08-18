@@ -1,0 +1,367 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="storefront-grid">
+    <!-- Products Showcase -->
+    <div class="panel">
+        <div class="panel-header">
+            <h3 class="panel-title"><i class="fa-solid fa-store"></i> Customer Shop Front</h3>
+            <span>Browse Products & Create Mock Orders</span>
+        </div>
+        
+        <div id="shop-product-list" class="product-showcase">
+            <!-- Dynamically populated product cards -->
+        </div>
+    </div>
+
+    <!-- Shopping Cart Panel -->
+    <div class="panel">
+        <div class="panel-header">
+            <h3 class="panel-title"><i class="fa-solid fa-cart-shopping"></i> Checkout Cart</h3>
+        </div>
+        
+        <div id="cart-empty" style="text-align: center; padding: 2rem; color: var(--text-dark);">
+            <i class="fa-solid fa-bag-shopping" style="font-size: 3rem; margin-bottom: 1rem;"></i>
+            <p>Your cart is empty. Add products below to construct a mock order.</p>
+        </div>
+
+        <div id="cart-active" class="hidden" style="display: flex; flex-direction: column; gap: 1rem;">
+            <table class="custom-table" style="font-size: 0.8rem;">
+                <thead>
+                    <tr>
+                        <th>Product</th>
+                        <th>Qty</th>
+                        <th>Subtotal</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="cart-items-body"></tbody>
+            </table>
+            
+            <div style="display: flex; justify-content: space-between; border-top: 1px solid var(--border-color); padding-top: 0.75rem; font-weight: 700;">
+                <span>Total Amount:</span>
+                <span id="cart-total">$0.00</span>
+            </div>
+
+            <!-- Customer checkout details -->
+            <div style="display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; border-top: 1px solid var(--border-color); padding-top: 1rem;">
+                <div class="form-group">
+                    <label class="form-label">Simulation Customer Name</label>
+                    <input type="text" id="checkout-customer" class="form-input" placeholder="e.g. Liam Thompson" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Order Priority (Decision Impact)</label>
+                    <select id="checkout-priority" class="form-input">
+                        <option value="Normal">Normal Order (FIFO Processing)</option>
+                        <option value="Express">Express Order (Expedited)</option>
+                        <option value="Urgent">Urgent Order (Can Reallocate Stock)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Delivery Note</label>
+                    <input type="text" id="checkout-notes" class="form-input" placeholder="e.g. Leave at loading dock">
+                </div>
+                <button class="btn btn-primary" onclick="submitMockOrder()">
+                    <i class="fa-solid fa-paper-plane"></i> Place Simulated Order
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Order Simulation Tracking Table -->
+<div class="panel">
+    <div class="panel-header">
+        <h3 class="panel-title"><i class="fa-solid fa-clock-rotate-left"></i> Live Order Tracking</h3>
+        <span style="font-size: 0.8rem; color: var(--text-muted);">Watch order fulfillment updates in real-time</span>
+    </div>
+    <div class="table-responsive">
+        <table class="custom-table">
+            <thead>
+                <tr>
+                    <th>Order No.</th>
+                    <th>Customer Name</th>
+                    <th>Priority</th>
+                    <th>Total Items</th>
+                    <th>Current Status</th>
+                    <th>Placed At</th>
+                </tr>
+            </thead>
+            <tbody id="track-orders-body">
+                <tr>
+                    <td colspan="6" style="text-align: center; color: var(--text-dark);">No active simulated orders.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Stockout Suggestion Modal -->
+<div id="shortage-modal" class="modal-backdrop hidden">
+    <div class="modal-content">
+        <div style="display:flex; align-items:center; gap:0.5rem; color:var(--clr-danger); font-size:1.15rem; font-weight:700; margin-bottom:1rem;">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <span>Inventory Shortage Alert</span>
+        </div>
+        <p style="font-size:0.85rem; color:var(--text-muted); line-height:1.5; margin-bottom:1rem;">
+            You placed an urgent order, but some items do not have enough physically available stock to allocate immediately.
+        </p>
+        <div style="background:rgba(255,255,255,0.02); border:1px solid var(--border-color); border-radius:8px; padding:0.75rem; margin-bottom:1rem;">
+            <p style="font-size:0.8rem; font-weight:600; margin-bottom:0.5rem;">Shortage items:</p>
+            <ul id="shortage-items-list" style="font-size:0.8rem; list-style:none; padding-left:0; color:var(--clr-danger);"></ul>
+        </div>
+        <p style="font-size:0.8rem; color:var(--text-muted);">
+            The order status is set to <strong>Pending</strong>. You can resolve this shortage from the <strong>Order Manager</strong> using the stock stealing or partial shipping tools.
+        </p>
+        <div class="modal-footer">
+            <button class="btn btn-primary btn-sm" onclick="closeShortageModal()">Acknowledge</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let cart = {};
+    let productsList = [];
+
+    document.addEventListener('DOMContentLoaded', () => {
+        loadShopProducts();
+        loadTrackOrders();
+        setInterval(loadTrackOrders, 4000); // Polling status of orders
+    });
+
+    function loadShopProducts() {
+        fetch('/api/products')
+            .then(res => res.json())
+            .then(products => {
+                productsList = products;
+                const container = document.getElementById('shop-product-list');
+                container.innerHTML = '';
+                
+                products.forEach(p => {
+                    const available = p.quantity - p.allocated_qty;
+                    let stockBadge = '';
+                    let addBtnDisabled = '';
+                    
+                    if (available <= 0) {
+                        stockBadge = '<span class="badge stock-outofstock">Out of Stock</span>';
+                        addBtnDisabled = 'disabled';
+                    } else if (available <= p.threshold) {
+                        stockBadge = '<span class="badge stock-lowstock">Low Stock</span>';
+                    } else {
+                        stockBadge = '<span class="badge stock-instock">In Stock</span>';
+                    }
+
+                    const card = `
+                        <div class="product-card">
+                            <div class="product-image-placeholder">
+                                <i class="fa-solid fa-box"></i>
+                            </div>
+                            <span class="product-category">${p.category}</span>
+                            <h4 class="product-title">${p.name}</h4>
+                            <p class="product-desc">${p.description || 'No description provided.'}</p>
+                            <div style="font-size: 0.8rem; color: var(--text-muted); display:flex; justify-content:space-between;">
+                                <span>SKU: ${p.sku}</span>
+                                <span>Available: <strong>${available}</strong></span>
+                            </div>
+                            <div class="product-price-stock">
+                                <span class="product-price">$${p.price.toFixed(2)}</span>
+                                ${stockBadge}
+                            </div>
+                            <button class="btn btn-secondary btn-sm" style="margin-top:0.5rem;" ${addBtnDisabled} onclick="addToCart(${p.id})">
+                                <i class="fa-solid fa-cart-plus"></i> Add to Cart
+                            </button>
+                        </div>
+                    `;
+                    container.insertAdjacentHTML('beforeend', card);
+                });
+            });
+    }
+
+    function addToCart(prodId) {
+        const product = productsList.find(p => p.id === prodId);
+        if (!product) return;
+        
+        const maxAvailable = product.quantity - product.allocated_qty;
+        
+        if (!cart[prodId]) {
+            cart[prodId] = {
+                id: product.id,
+                name: product.name,
+                price: product.price,
+                qty: 1,
+                max: maxAvailable
+            };
+        } else {
+            if (cart[prodId].qty < maxAvailable) {
+                cart[prodId].qty++;
+            }
+        }
+        updateCartUI();
+    }
+
+    function changeCartQty(prodId, delta) {
+        if (!cart[prodId]) return;
+        
+        cart[prodId].qty += delta;
+        if (cart[prodId].qty <= 0) {
+            delete cart[prodId];
+        } else if (cart[prodId].qty > cart[prodId].max) {
+            cart[prodId].qty = cart[prodId].max;
+        }
+        updateCartUI();
+    }
+
+    function updateCartUI() {
+        const activeCart = document.getElementById('cart-active');
+        const emptyCart = document.getElementById('cart-empty');
+        const itemsBody = document.getElementById('cart-items-body');
+        const cartTotalSpan = document.getElementById('cart-total');
+        
+        const keys = Object.keys(cart);
+        if (keys.length === 0) {
+            activeCart.classList.add('hidden');
+            emptyCart.style.display = 'block';
+            return;
+        }
+        
+        emptyCart.style.display = 'none';
+        activeCart.classList.remove('hidden');
+        
+        itemsBody.innerHTML = '';
+        let total = 0;
+        
+        keys.forEach(key => {
+            const item = cart[key];
+            const subtotal = item.price * item.qty;
+            total += subtotal;
+            
+            const tr = `
+                <tr>
+                    <td style="font-weight:500;">${item.name}</td>
+                    <td>
+                        <div style="display:flex; align-items:center; gap:0.5rem;">
+                            <button class="btn btn-secondary btn-sm" style="padding:0.15rem 0.4rem; border-radius:4px;" onclick="changeCartQty(${item.id}, -1)">-</button>
+                            <span>${item.qty}</span>
+                            <button class="btn btn-secondary btn-sm" style="padding:0.15rem 0.4rem; border-radius:4px;" onclick="changeCartQty(${item.id}, 1)">+</button>
+                        </div>
+                    </td>
+                    <td>$${subtotal.toFixed(2)}</td>
+                    <td style="text-align:right;">
+                        <i class="fa-solid fa-trash" style="color:var(--clr-danger); cursor:pointer;" onclick="changeCartQty(${item.id}, -${item.qty})"></i>
+                    </td>
+                </tr>
+            `;
+            itemsBody.insertAdjacentHTML('beforeend', tr);
+        });
+        
+        cartTotalSpan.innerText = `$${total.toFixed(2)}`;
+    }
+
+    function submitMockOrder() {
+        const customerName = document.getElementById('checkout-customer').value.trim();
+        const priority = document.getElementById('checkout-priority').value;
+        const notes = document.getElementById('checkout-notes').value.trim();
+        
+        if (!customerName) {
+            alert("Please enter a customer name for the checkout simulation.");
+            return;
+        }
+        
+        const orderItems = Object.keys(cart).map(key => ({
+            product_id: cart[key].id,
+            quantity: cart[key].qty
+        }));
+        
+        const payload = {
+            customer_name: customerName,
+            priority: priority,
+            notes: notes,
+            items: orderItems
+        };
+        
+        fetch('/api/orders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(res => res.json())
+        .then(res => {
+            if (res.success) {
+                cart = {};
+                updateCartUI();
+                document.getElementById('checkout-customer').value = '';
+                document.getElementById('checkout-notes').value = '';
+                loadTrackOrders();
+                loadShopProducts();
+                
+                if (!res.allocated) {
+                    // Modal trigger
+                    const shortagesList = document.getElementById('shortage-items-list');
+                    shortagesList.innerHTML = '';
+                    res.shortage_items.forEach(si => {
+                        shortagesList.insertAdjacentHTML('beforeend', `<li>&bull; ${si.name} (Missing: ${si.missing_qty})</li>`);
+                    });
+                    document.getElementById('shortage-modal').classList.remove('hidden');
+                }
+            } else {
+                alert("Failed to submit simulated order: " + res.message);
+            }
+        })
+        .catch(err => console.error("Error submitting order: ", err));
+    }
+
+    function loadTrackOrders() {
+        fetch('/api/orders')
+            .then(res => res.json())
+            .then(orders => {
+                const tbody = document.getElementById('track-orders-body');
+                tbody.innerHTML = '';
+                
+                if (orders.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-dark);">No active simulated orders.</td></tr>`;
+                    return;
+                }
+                
+                orders.forEach(o => {
+                    let badgeClass = '';
+                    switch (o.status) {
+                        case 'Pending': badgeClass = 'status-pending'; break;
+                        case 'Allocated': badgeClass = 'status-allocated'; break;
+                        case 'Picking': badgeClass = 'status-picking'; break;
+                        case 'Packing': badgeClass = 'status-packing'; break;
+                        case 'Quality Check': badgeClass = 'status-qualitycheck'; break;
+                        case 'Dispatched': badgeClass = 'status-dispatched'; break;
+                    }
+                    
+                    let priorityClass = '';
+                    switch (o.priority) {
+                        case 'Normal': priorityClass = 'priority-normal'; break;
+                        case 'Express': priorityClass = 'priority-express'; break;
+                        case 'Urgent': priorityClass = 'priority-urgent'; break;
+                    }
+
+                    const dt = new Date(o.order_date);
+                    const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+                    const tr = `
+                        <tr>
+                            <td style="font-weight: 700; color:var(--clr-primary);">${o.order_number}</td>
+                            <td>${o.customer_name}</td>
+                            <td><span class="badge ${priorityClass}">${o.priority}</span></td>
+                            <td>${o.total_items} items</td>
+                            <td><span class="badge ${badgeClass}">${o.status}</span></td>
+                            <td>${timeStr}</td>
+                        </tr>
+                    `;
+                    tbody.insertAdjacentHTML('beforeend', tr);
+                });
+            });
+    }
+
+    function closeShortageModal() {
+        document.getElementById('shortage-modal').classList.add('hidden');
+    }
+</script>
+{% endblock %}

@@ -1,0 +1,329 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="panel">
+    <div class="panel-header">
+        <h3 class="panel-title"><i class="fa-solid fa-list-check"></i> Orders Registry</h3>
+        <span>Filter and allocate incoming orders</span>
+    </div>
+    
+    <!-- Filter tabs -->
+    <div style="display: flex; gap: 0.5rem; margin-bottom: 1.5rem; overflow-x: auto; padding-bottom: 0.5rem;">
+        <button class="btn btn-secondary btn-sm" onclick="filterOrders('')">All Orders</button>
+        <button class="btn btn-danger btn-sm" onclick="filterOrders('Pending')">Pending (Exceptions)</button>
+        <button class="btn btn-primary btn-sm" onclick="filterOrders('Allocated')">Allocated</button>
+        <button class="btn btn-warning btn-sm" onclick="filterOrders('Picking')">Picking</button>
+        <button class="btn btn-info btn-sm" onclick="filterOrders('Packing')">Packing</button>
+        <button class="btn btn-success btn-sm" onclick="filterOrders('Quality Check')">Quality Check</button>
+        <button class="btn btn-secondary btn-sm" onclick="filterOrders('Dispatched')">Dispatched</button>
+    </div>
+
+    <!-- Orders Table -->
+    <div class="table-responsive">
+        <table class="custom-table">
+            <thead>
+                <tr>
+                    <th>Order Number</th>
+                    <th>Customer Name</th>
+                    <th>Date Placed</th>
+                    <th>Priority</th>
+                    <th>Progress</th>
+                    <th>Status</th>
+                    <th style="text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody id="orders-registry-body">
+                <tr>
+                    <td colspan="7" style="text-align:center; color:var(--text-dark);">Loading orders...</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Order Detail Drawer (Hidden by default, displayed below table when row is selected) -->
+<div id="order-inspector-panel" class="panel hidden" style="border: 1px solid var(--clr-primary);">
+    <div class="panel-header">
+        <h3 class="panel-title" style="color:var(--clr-primary);">
+            <i class="fa-solid fa-magnifying-glass-chart"></i> Order Inspector: <span id="inspect-number">ORD-000000</span>
+        </h3>
+        <button class="btn btn-secondary btn-sm" style="padding:0.2rem 0.5rem;" onclick="closeInspector()">Close</button>
+    </div>
+    
+    <div style="display:grid; grid-template-columns: 1fr 2fr; gap: 2rem; align-items: start;">
+        <!-- Left Side Details -->
+        <div style="font-size:0.85rem; display:flex; flex-direction:column; gap:0.75rem;">
+            <div>
+                <span style="color:var(--text-muted);">Customer Name:</span>
+                <div id="inspect-customer" style="font-weight:600; margin-top:0.25rem;">-</div>
+            </div>
+            <div>
+                <span style="color:var(--text-muted);">Priority Class:</span>
+                <div style="margin-top:0.25rem;"><span id="inspect-priority" class="badge">-</span></div>
+            </div>
+            <div>
+                <span style="color:var(--text-muted);">Current Status:</span>
+                <div style="margin-top:0.25rem;"><span id="inspect-status" class="badge">-</span></div>
+            </div>
+            <div>
+                <span style="color:var(--text-muted);">Notes / Instructions:</span>
+                <div id="inspect-notes" style="font-style:italic; margin-top:0.25rem; color:var(--text-muted);">-</div>
+            </div>
+            <div id="dispatch-details-section" class="hidden">
+                <span style="color:var(--text-muted);">Dispatch Date:</span>
+                <div id="inspect-dispatch-date" style="font-weight:600; margin-top:0.25rem; color:var(--clr-success);">-</div>
+            </div>
+            <div style="border-top:1px solid var(--border-color); padding-top:0.75rem; margin-top:0.5rem; display:flex; flex-direction:column; gap:0.5rem;">
+                <label style="font-weight:600; font-size:0.8rem; color:var(--text-muted);">Administrative Override</label>
+                <div style="display:flex; gap:0.5rem;">
+                    <select id="inspect-action-select" class="form-input btn-sm" style="font-size:0.75rem; padding:0.4rem;">
+                        <option value="Pending">Move to Pending</option>
+                        <option value="Allocated">Move to Allocated</option>
+                        <option value="Picking">Move to Picking</option>
+                        <option value="Packing">Move to Packing</option>
+                        <option value="Quality Check">Move to QC</option>
+                        <option value="Dispatched">Dispatch Order</option>
+                    </select>
+                    <button class="btn btn-primary btn-sm" onclick="triggerOverrideStatus()">Apply</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Side Items Table -->
+        <div>
+            <h4 style="font-size:0.9rem; margin-bottom:0.75rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.02em;">Ordered SKU Allocations</h4>
+            <div class="table-responsive">
+                <table class="custom-table" style="font-size:0.8rem;">
+                    <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th>Product Name</th>
+                            <th>Warehouse Location</th>
+                            <th>Qty Ordered</th>
+                            <th>Qty Allocated</th>
+                            <th>Item Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="inspect-items-body"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let activeFilter = '';
+    let selectedOrder = null;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        loadOrders();
+    });
+
+    function filterOrders(status) {
+        activeFilter = status;
+        loadOrders();
+        closeInspector();
+    }
+
+    function loadOrders() {
+        let url = '/api/orders';
+        if (activeFilter) url += `?status=${activeFilter}`;
+
+        fetch(url)
+            .then(res => res.json())
+            .then(orders => {
+                const tbody = document.getElementById('orders-registry-body');
+                tbody.innerHTML = '';
+
+                if (orders.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-dark); padding:2rem;">No orders found matching the filter.</td></tr>`;
+                    return;
+                }
+
+                orders.forEach(o => {
+                    let badgeClass = '';
+                    switch (o.status) {
+                        case 'Pending': badgeClass = 'status-pending'; break;
+                        case 'Allocated': badgeClass = 'status-allocated'; break;
+                        case 'Picking': badgeClass = 'status-picking'; break;
+                        case 'Packing': badgeClass = 'status-packing'; break;
+                        case 'Quality Check': badgeClass = 'status-qualitycheck'; break;
+                        case 'Dispatched': badgeClass = 'status-dispatched'; break;
+                    }
+                    
+                    let priorityClass = '';
+                    switch (o.priority) {
+                        case 'Normal': priorityClass = 'priority-normal'; break;
+                        case 'Express': priorityClass = 'priority-express'; break;
+                        case 'Urgent': priorityClass = 'priority-urgent'; break;
+                    }
+
+                    // Progress percentage calculation
+                    const total = o.total_items || 1;
+                    const allocated = o.allocated_items || 0;
+                    const progress = Math.round((allocated / total) * 100);
+                    let barColor = 'var(--clr-primary)';
+                    if (progress < 100) barColor = 'var(--clr-danger)';
+                    if (o.status === 'Dispatched') barColor = 'var(--clr-success)';
+
+                    // Determine operational actions
+                    let actionBtn = '';
+                    if (o.status === 'Pending') {
+                        actionBtn = `<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); tryAllocate(${o.id})"><i class="fa-solid fa-arrows-spin"></i> Allocate</button>`;
+                    } else if (o.status === 'Allocated') {
+                        actionBtn = `<button class="btn btn-warning btn-sm" onclick="event.stopPropagation(); updateStatus(${o.id}, 'Picking')"><i class="fa-solid fa-dolly"></i> Send to Pick</button>`;
+                    } else {
+                        actionBtn = `<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); inspectOrder(${o.id})"><i class="fa-solid fa-magnifying-glass"></i> Inspect</button>`;
+                    }
+
+                    const dt = new Date(o.order_date);
+                    const dateStr = dt.toLocaleDateString() + ' ' + dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+
+                    const tr = `
+                        <tr style="cursor:pointer;" onclick="inspectOrder(${o.id})">
+                            <td style="font-weight:700; color:var(--clr-primary);">${o.order_number}</td>
+                            <td>${o.customer_name}</td>
+                            <td style="color:var(--text-muted); font-size:0.8rem;">${dateStr}</td>
+                            <td><span class="badge ${priorityClass}">${o.priority}</span></td>
+                            <td>
+                                <div style="display:flex; align-items:center; gap:0.5rem; width:100px;">
+                                    <div style="flex-grow:1; height:6px; background:rgba(255,255,255,0.05); border-radius:3px; overflow:hidden;">
+                                        <div style="width:${progress}%; height:100%; background:${barColor};"></div>
+                                    </div>
+                                    <span style="font-size:0.75rem; font-weight:600;">${progress}%</span>
+                                </div>
+                            </td>
+                            <td><span class="badge ${badgeClass}">${o.status}</span></td>
+                            <td style="text-align:right;">${actionBtn}</td>
+                        </tr>
+                    `;
+                    tbody.insertAdjacentHTML('beforeend', tr);
+                });
+            });
+    }
+
+    function inspectOrder(orderId) {
+        fetch('/api/orders')
+            .then(res => res.json())
+            .then(orders => {
+                const o = orders.find(ord => ord.id === orderId);
+                if (!o) return;
+                
+                selectedOrder = o;
+
+                document.getElementById('order-inspector-panel').classList.remove('hidden');
+                document.getElementById('inspect-number').innerText = o.order_number;
+                document.getElementById('inspect-customer').innerText = o.customer_name;
+                document.getElementById('inspect-notes').innerText = o.notes || 'No customer notes provided.';
+                
+                const statusBadge = document.getElementById('inspect-status');
+                statusBadge.innerText = o.status;
+                statusBadge.className = 'badge';
+                switch (o.status) {
+                    case 'Pending': statusBadge.classList.add('status-pending'); break;
+                    case 'Allocated': statusBadge.classList.add('status-allocated'); break;
+                    case 'Picking': statusBadge.classList.add('status-picking'); break;
+                    case 'Packing': statusBadge.classList.add('status-packing'); break;
+                    case 'Quality Check': statusBadge.classList.add('status-qualitycheck'); break;
+                    case 'Dispatched': statusBadge.classList.add('status-dispatched'); break;
+                }
+
+                const priorityBadge = document.getElementById('inspect-priority');
+                priorityBadge.innerText = o.priority;
+                priorityBadge.className = 'badge';
+                switch (o.priority) {
+                    case 'Normal': priorityBadge.classList.add('priority-normal'); break;
+                    case 'Express': priorityBadge.classList.add('priority-express'); break;
+                    case 'Urgent': priorityBadge.classList.add('priority-urgent'); break;
+                }
+
+                // Show Dispatch Date if Dispatched
+                const dispatchSection = document.getElementById('dispatch-details-section');
+                if (o.status === 'Dispatched') {
+                    dispatchSection.classList.remove('hidden');
+                    const dpDate = new Date(o.dispatch_date);
+                    document.getElementById('inspect-dispatch-date').innerText = dpDate.toLocaleDateString() + ' ' + dpDate.toLocaleTimeString();
+                } else {
+                    dispatchSection.classList.add('hidden');
+                }
+
+                // Pre-populate dropdown actions selector
+                document.getElementById('inspect-action-select').value = o.status;
+
+                // Load items
+                const itemsBody = document.getElementById('inspect-items-body');
+                itemsBody.innerHTML = '';
+                
+                o.items.forEach(item => {
+                    let itemStatusClass = '';
+                    switch (item.status) {
+                        case 'Pending': itemStatusClass = 'color:var(--clr-danger); font-weight:600;'; break;
+                        case 'Allocated': itemStatusClass = 'color:var(--clr-primary);'; break;
+                        case 'Picked': itemStatusClass = 'color:var(--clr-success); font-weight:600;'; break;
+                        case 'Damaged': itemStatusClass = 'color:var(--clr-danger); text-decoration:line-through;'; break;
+                        case 'Missing': itemStatusClass = 'color:var(--clr-danger); font-weight:700;'; break;
+                    }
+
+                    const tr = `
+                        <tr>
+                            <td style="font-weight:700;">${item.sku}</td>
+                            <td>${item.name}</td>
+                            <td style="color:var(--clr-warning); font-weight:600;">${item.zone} / ${item.shelf}</td>
+                            <td>${item.quantity}</td>
+                            <td>${item.allocated_qty}</td>
+                            <td style="${itemStatusClass}">${item.status}</td>
+                        </tr>
+                    `;
+                    itemsBody.insertAdjacentHTML('beforeend', tr);
+                });
+
+                // Scroll to inspector drawer
+                document.getElementById('order-inspector-panel').scrollIntoView({ behavior: 'smooth' });
+            });
+    }
+
+    function tryAllocate(orderId) {
+        fetch('/api/orders/allocate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ order_id: orderId })
+        })
+        .then(res => res.json())
+        .then(res => {
+            if (res.success) {
+                alert("Order allocated successfully!");
+            } else {
+                alert(`Stock out exception: ${res.shortage_items.length} items missing. Allocate from Dashboard exception panel.`);
+            }
+            loadOrders();
+        });
+    }
+
+    function updateStatus(orderId, nextStatus) {
+        fetch(`/api/orders/${orderId}/update-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: nextStatus })
+        })
+        .then(res => res.json())
+        .then(res => {
+            alert(res.message);
+            loadOrders();
+            closeInspector();
+        });
+    }
+
+    function triggerOverrideStatus() {
+        if (!selectedOrder) return;
+        const targetStatus = document.getElementById('inspect-action-select').value;
+        updateStatus(selectedOrder.id, targetStatus);
+    }
+
+    function closeInspector() {
+        document.getElementById('order-inspector-panel').classList.add('hidden');
+        selectedOrder = null;
+    }
+</script>
+{% endblock %}

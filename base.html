@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Stock | Warehouse Operations Platform</title>
+    <!-- CSS Stylesheet -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand-section">
+                <i class="fa-solid fa-boxes-stacked brand-icon"></i>
+                <div class="brand-text">
+                    <span class="brand-title">SmartStock</span>
+                </div>
+            </div>
+            
+            <nav class="nav-menu">
+                <li class="nav-item" id="nav-dashboard">
+                    <a href="/"><i class="fa-solid fa-chart-line"></i> Dashboard</a>
+                </li>
+                <li class="nav-item" id="nav-orders">
+                    <a href="/orders"><i class="fa-solid fa-clipboard-list"></i> Order Manager</a>
+                </li>
+                <li class="nav-item" id="nav-fulfillment">
+                    <a href="/fulfillment"><i class="fa-solid fa-dolly"></i> Picking & Packing</a>
+                </li>
+                <li class="nav-item" id="nav-inventory">
+                    <a href="/inventory"><i class="fa-solid fa-warehouse"></i> Inventory Stock</a>
+                </li>
+                <li class="nav-item" id="nav-analytics">
+                    <a href="/analytics"><i class="fa-solid fa-chart-pie"></i> Bottleneck Analyzer</a>
+                </li>
+                <li class="nav-item" id="nav-ecommerce">
+                    <a href="/ecommerce"><i class="fa-solid fa-shop"></i> E-Shop Simulator</a>
+                </li>
+            </nav>
+            
+            <div class="sidebar-footer">
+                <p>v2.0 &bull; Hackathon Edition</p>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="main-wrapper">
+            <!-- Top Header -->
+            <header class="header">
+                <div class="page-title">
+                    <h2 id="header-title">Warehouse Control</h2>
+                </div>
+                <div class="header-controls">
+                    <div class="system-status">
+                        <span class="status-dot"></span>
+                        <span>Fulfillment Link Active</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Main Content Body -->
+            <main class="content-body">
+                <!-- System Alerts / Notifications Banner -->
+                <div id="global-alert-banner" class="notification-banner hidden">
+                    <div class="banner-info">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        <span id="global-alert-message">Critical Stock Shortages Detected</span>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" onclick="dismissGlobalAlert()">Dismiss</button>
+                </div>
+
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <!-- Active Navigation and Notification Checker -->
+    <script>
+        // Highlighting active page link based on URL path
+        document.addEventListener('DOMContentLoaded', () => {
+            const currentPath = window.location.pathname;
+            document.querySelectorAll('.nav-menu .nav-item').forEach(item => {
+                item.classList.remove('active');
+            });
+
+            if (currentPath === '/') {
+                document.getElementById('nav-dashboard').classList.add('active');
+                document.getElementById('header-title').innerText = "Operations Dashboard";
+            } else if (currentPath === '/orders') {
+                document.getElementById('nav-orders').classList.add('active');
+                document.getElementById('header-title').innerText = "Order Allocation Hub";
+            } else if (currentPath === '/fulfillment') {
+                document.getElementById('nav-fulfillment').classList.add('active');
+                document.getElementById('header-title').innerText = "Fulfillment Queue";
+            } else if (currentPath === '/inventory') {
+                document.getElementById('nav-inventory').classList.add('active');
+                document.getElementById('header-title').innerText = "Inventory Registry";
+            } else if (currentPath === '/analytics') {
+                document.getElementById('nav-analytics').classList.add('active');
+                document.getElementById('header-title').innerText = "Bottleneck Analytics";
+            } else if (currentPath === '/ecommerce') {
+                document.getElementById('nav-ecommerce').classList.add('active');
+                document.getElementById('header-title').innerText = "E-Commerce Simulator";
+            }
+            
+            checkLowStockAlerts();
+            // Polling notifications every 15 seconds
+            setInterval(checkLowStockAlerts, 15000);
+        });
+
+        function checkLowStockAlerts() {
+            fetch('/api/products')
+                .then(res => res.json())
+                .then(products => {
+                    const lowStockItems = products.filter(p => p.quantity <= p.threshold);
+                    const alertBanner = document.getElementById('global-alert-banner');
+                    const alertMessage = document.getElementById('global-alert-message');
+                    
+                    if (lowStockItems.length > 0) {
+                        alertMessage.innerHTML = `<strong>Alert:</strong> ${lowStockItems.length} items are currently below reorder threshold levels.`;
+                        alertBanner.classList.remove('hidden');
+                    } else {
+                        alertBanner.classList.add('hidden');
+                    }
+                })
+                .catch(err => console.error("Error checking stock warnings: ", err));
+        }
+
+        function dismissGlobalAlert() {
+            document.getElementById('global-alert-banner').classList.add('hidden');
+        }
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

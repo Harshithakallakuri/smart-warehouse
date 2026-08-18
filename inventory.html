@@ -1,0 +1,276 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div style="display: grid; grid-template-columns: 3fr 1.25fr; gap: 2rem; align-items: start;">
+    <!-- Left Column: Inventory Stock Table -->
+    <div class="panel">
+        <div class="panel-header">
+            <h3 class="panel-title"><i class="fa-solid fa-boxes-stacked"></i> Stock Catalog</h3>
+            <span>Monitor physical quantities and locations</span>
+        </div>
+        
+        <div class="table-responsive">
+            <table class="custom-table" style="font-size:0.85rem;">
+                <thead>
+                    <tr>
+                        <th>SKU</th>
+                        <th>Product Name</th>
+                        <th>Location</th>
+                        <th>Physical Stock</th>
+                        <th>Allocated</th>
+                        <th>Available</th>
+                        <th>Status</th>
+                        <th style="text-align:right;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="inventory-catalog-body">
+                    <tr>
+                        <td colspan="8" style="text-align:center; color:var(--text-dark); padding:2rem;">Loading stock catalogue...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Right Column: Smart Reorder Advisor -->
+    <div class="panel" style="border: 1px solid var(--border-glow);">
+        <div class="panel-header">
+            <h3 class="panel-title" style="color:var(--clr-warning);">
+                <i class="fa-solid fa-lightbulb"></i> Reorder Recommendations
+            </h3>
+        </div>
+        <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 1rem; line-height: 1.4;">
+            Products below safe reserve thresholds. Restocking triggers allocation resolver.
+        </p>
+        <div id="reorder-advisor-container" style="display:flex; flex-direction:column; gap:1rem;">
+            <div style="color:var(--text-dark); text-align:center; font-size:0.8rem; padding:1.5rem;">All stock levels healthy.</div>
+        </div>
+    </div>
+</div>
+
+<!-- Stock Audit Logs Section -->
+<div class="panel">
+    <div class="panel-header">
+        <h3 class="panel-title"><i class="fa-solid fa-list-check"></i> Stock Audit Ledger</h3>
+        <span>Recent balance adjustments and transaction history</span>
+    </div>
+    <div class="table-responsive">
+        <table class="custom-table" style="font-size:0.8rem;">
+            <thead>
+                <tr>
+                    <th>Date/Time</th>
+                    <th>SKU & Product</th>
+                    <th>Transaction Type</th>
+                    <th>Adjustment Qty</th>
+                    <th>Balance Change</th>
+                    <th>Notes</th>
+                </tr>
+            </thead>
+            <tbody id="audit-logs-body">
+                <tr>
+                    <td colspan="6" style="text-align:center; color:var(--text-dark);">No balance adjustments logged.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Restock Dialog Modal -->
+<div id="restock-modal" class="modal-backdrop hidden">
+    <div class="modal-content">
+        <div style="display:flex; align-items:center; gap:0.5rem; color:var(--clr-primary); font-size:1.15rem; font-weight:700; margin-bottom:1rem;">
+            <i class="fa-solid fa-truck-loading"></i>
+            <span>Replenish Inventory Stock</span>
+        </div>
+        
+        <input type="hidden" id="restock-product-id">
+        
+        <div class="form-group">
+            <label class="form-label">Product Name</label>
+            <input type="text" id="restock-product-name" class="form-input" disabled style="opacity:0.7;">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Current Stock Level</label>
+            <input type="text" id="restock-current-qty" class="form-input" disabled style="opacity:0.7;">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Replenish Quantity</label>
+            <input type="number" id="restock-qty" class="form-input" min="1" value="50">
+        </div>
+        
+        <div class="modal-footer">
+            <button class="btn btn-secondary btn-sm" onclick="closeRestockModal()">Cancel</button>
+            <button class="btn btn-primary btn-sm" onclick="submitRestock()">Complete Restock</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let productsList = [];
+
+    document.addEventListener('DOMContentLoaded', () => {
+        loadInventoryData();
+        loadAuditLogs();
+        // Poll inventory every 8 seconds
+        setInterval(() => {
+            loadInventoryData();
+            loadAuditLogs();
+        }, 8000);
+    });
+
+    function loadInventoryData() {
+        fetch('/api/products')
+            .then(res => res.json())
+            .then(products => {
+                productsList = products;
+                
+                // 1. Populate Stock Catalogue Table
+                const tbody = document.getElementById('inventory-catalog-body');
+                tbody.innerHTML = '';
+                
+                const reorderContainer = document.getElementById('reorder-advisor-container');
+                reorderContainer.innerHTML = '';
+                let reorderCount = 0;
+
+                products.forEach(p => {
+                    const available = p.quantity - p.allocated_qty;
+                    let statusBadge = '';
+                    
+                    if (p.quantity <= 0) {
+                        statusBadge = '<span class="badge stock-outofstock">Out of Stock</span>';
+                    } else if (p.quantity <= p.threshold) {
+                        statusBadge = '<span class="badge stock-lowstock">Low Stock</span>';
+                    } else {
+                        statusBadge = '<span class="badge stock-instock">Healthy</span>';
+                    }
+
+                    // Append catalog row
+                    const tr = `
+                        <tr>
+                            <td style="font-weight:700;">${p.sku}</td>
+                            <td>
+                                <div style="font-weight:600; color:#fff;">${p.name}</div>
+                                <div style="color:var(--text-muted); font-size:0.75rem;">${p.category}</div>
+                            </td>
+                            <td><span style="color:var(--clr-warning); font-weight:600;">${p.zone}</span> &bull; ${p.shelf}</td>
+                            <td><strong>${p.quantity}</strong></td>
+                            <td style="color:var(--clr-primary); font-weight:600;">${p.allocated_qty}</td>
+                            <td style="color:var(--clr-success); font-weight:700;">${available}</td>
+                            <td>${statusBadge}</td>
+                            <td style="text-align:right;">
+                                <button class="btn btn-secondary btn-sm" onclick="openRestockModal(${p.id}, '${p.name.replace(/'/g, "\\'")}', ${p.quantity}, ${p.reorder_qty})">
+                                    <i class="fa-solid fa-plus"></i> Restock
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                    tbody.insertAdjacentHTML('beforeend', tr);
+
+                    // 2. Append Reorder Advice if low stock
+                    if (p.quantity <= p.threshold) {
+                        reorderCount++;
+                        const advice = `
+                            <div style="background:rgba(245, 158, 11, 0.05); border:1px solid rgba(245, 158, 11, 0.2); border-radius:8px; padding:0.75rem; font-size:0.8rem; display:flex; flex-direction:column; gap:0.5rem;">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <strong style="color:#fff;">${p.name}</strong>
+                                    <span class="badge stock-lowstock" style="font-size:0.65rem;">Stock: ${p.quantity}</span>
+                                </div>
+                                <div style="color:var(--text-muted); font-size:0.75rem;">
+                                    Safety limit: ${p.threshold} units. Suggested reorder: <strong>${p.reorder_qty}</strong> units.
+                                </div>
+                                <button class="btn btn-primary btn-sm" style="padding:0.25rem 0.5rem; font-size:0.7rem; width:100%; margin-top:0.25rem;" onclick="triggerQuickReorder(${p.id}, ${p.reorder_qty})">
+                                    <i class="fa-solid fa-truck-ramp-box"></i> Order ${p.reorder_qty} units
+                                </button>
+                            </div>
+                        `;
+                        reorderContainer.insertAdjacentHTML('beforeend', advice);
+                    }
+                });
+
+                if (reorderCount === 0) {
+                    reorderContainer.innerHTML = `<div style="color:var(--text-dark); text-align:center; font-size:0.8rem; padding:1.5rem;">All stock levels healthy.</div>`;
+                }
+            });
+    }
+
+    function loadAuditLogs() {
+        fetch('/api/inventory/logs')
+            .then(res => res.json())
+            .then(logs => {
+                const tbody = document.getElementById('audit-logs-body');
+                tbody.innerHTML = '';
+                
+                if (logs.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-dark); padding:1rem;">No adjustments logged yet.</td></tr>`;
+                    return;
+                }
+
+                logs.forEach(log => {
+                    let changeSymbol = log.quantity > 0 ? '+' : '';
+                    let labelColor = 'color:var(--text-muted);';
+                    
+                    if (log.change_type === 'Stock In') labelColor = 'color:var(--clr-success); font-weight:600;';
+                    else if (log.change_type === 'Damage') labelColor = 'color:var(--clr-danger); font-weight:600;';
+                    else if (log.change_type === 'Allocation') labelColor = 'color:var(--clr-primary);';
+                    else if (log.change_type === 'Deallocation') labelColor = 'color:var(--clr-danger);';
+                    else if (log.change_type === 'Fulfillment') labelColor = 'color:var(--clr-success);';
+
+                    const dt = new Date(log.timestamp);
+                    const tsStr = dt.toLocaleDateString() + ' ' + dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+
+                    const tr = `
+                        <tr>
+                            <td style="color:var(--text-dark); font-size:0.75rem;">${tsStr}</td>
+                            <td><strong>${log.product_sku}</strong><br><span style="font-size:0.75rem; color:var(--text-muted);">${log.product_name}</span></td>
+                            <td><span style="${labelColor}">${log.change_type}</span></td>
+                            <td><strong>${changeSymbol}${log.quantity}</strong></td>
+                            <td style="color:var(--text-muted); font-size:0.75rem;">${log.previous_qty} &rarr; ${log.new_qty}</td>
+                            <td style="font-style:italic; font-size:0.75rem; color:var(--text-muted);">${log.notes || '-'}</td>
+                        </tr>
+                    `;
+                    tbody.insertAdjacentHTML('beforeend', tr);
+                });
+            });
+    }
+
+    function openRestockModal(prodId, name, currentQty, suggestion) {
+        document.getElementById('restock-product-id').value = prodId;
+        document.getElementById('restock-product-name').value = name;
+        document.getElementById('restock-current-qty').value = `${currentQty} units`;
+        document.getElementById('restock-qty').value = suggestion;
+        
+        document.getElementById('restock-modal').classList.remove('hidden');
+    }
+
+    function closeRestockModal() {
+        document.getElementById('restock-modal').classList.add('hidden');
+    }
+
+    function submitRestock() {
+        const prodId = document.getElementById('restock-product-id').value;
+        const qty = document.getElementById('restock-qty').value;
+
+        triggerQuickReorder(prodId, qty);
+        closeRestockModal();
+    }
+
+    function triggerQuickReorder(prodId, qty) {
+        fetch('/api/products/reorder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: prodId,
+                quantity: qty
+            })
+        })
+        .then(res => res.json())
+        .then(res => {
+            alert(res.message);
+            loadInventoryData();
+            loadAuditLogs();
+        });
+    }
+</script>
+{% endblock %}

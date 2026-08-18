@@ -1,0 +1,354 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<!-- Grid of Key Performance Indicators (KPIs) -->
+<div class="card-grid">
+    <div class="metric-card">
+        <div class="metric-info">
+            <h3>Fulfillment Rate</h3>
+            <div id="kpi-rate" class="metric-value">0.0%</div>
+        </div>
+        <div class="metric-icon emerald">
+            <i class="fa-solid fa-truck-fast"></i>
+        </div>
+    </div>
+    
+    <div class="metric-card">
+        <div class="metric-info">
+            <h3>Active Shortages</h3>
+            <div id="kpi-shortages" class="metric-value">0</div>
+        </div>
+        <div class="metric-icon rose">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+    </div>
+    
+    <div class="metric-card">
+        <div class="metric-info">
+            <h3>Pending Dispatch</h3>
+            <div id="kpi-pending" class="metric-value">0</div>
+        </div>
+        <div class="metric-icon amber">
+            <i class="fa-solid fa-box-open"></i>
+        </div>
+    </div>
+    
+    <div class="metric-card">
+        <div class="metric-info">
+            <h3>Damaged Inventory</h3>
+            <div id="kpi-damaged" class="metric-value">0</div>
+        </div>
+        <div class="metric-icon rose">
+            <i class="fa-solid fa-dumpster-fire"></i>
+        </div>
+    </div>
+</div>
+
+<!-- Main Dashboard Grid Layout -->
+<div style="display: grid; grid-template-columns: 2fr 1fr; gap: 2rem;">
+    <!-- Left Column: Exception Resolver & Charts -->
+    <div>
+        <!-- Exception Decision-Making Panel -->
+        <div class="panel">
+            <div class="panel-header" style="border-bottom: 1px solid rgba(244, 63, 94, 0.2);">
+                <h3 class="panel-title" style="color: var(--clr-danger);">
+                    <i class="fa-solid fa-circle-exclamation"></i> Exception Resolution Center
+                </h3>
+                <span class="badge status-pending" style="font-size:0.7rem;">Manager Decision Required</span>
+            </div>
+            
+            <div id="exception-container" class="exception-list">
+                <div style="text-align: center; padding: 2rem; color: var(--text-dark);">
+                    <i class="fa-solid fa-circle-check" style="font-size: 3rem; margin-bottom: 1rem; color: var(--clr-success);"></i>
+                    <p>No active allocation exceptions. All orders are fully allocated!</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottleneck Chart -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-chart-bar"></i> Stage Congestion & Bottlenecks</h3>
+                <span>Average duration in seconds per stage</span>
+            </div>
+            <div style="position: relative; height: 280px; width: 100%;">
+                <canvas id="bottleneck-chart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right Column: Quick Simulation Controls & Live Logging -->
+    <div>
+        <!-- Demo Controls -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Hackathon Sandbox</h3>
+            </div>
+            <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 1rem; line-height: 1.4;">
+                Simulate warehouse events to demonstrate priority overrides, stock deallocation, and picking updates.
+            </p>
+            <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <button class="btn btn-secondary" onclick="triggerSimulation('seed_orders')">
+                    <i class="fa-solid fa-cart-plus"></i> Generate 5 Mock Orders
+                </button>
+                <button class="btn btn-secondary" onclick="triggerSimulation('damage_stock')">
+                    <i class="fa-solid fa-house-crack"></i> Simulate Stock Damage
+                </button>
+                <button class="btn btn-danger" onclick="triggerSimulation('reset_db')">
+                    <i class="fa-solid fa-rotate"></i> Reset System Database
+                </button>
+            </div>
+        </div>
+
+        <!-- Live Operations Feed -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-bars-staggered"></i> Live Operations Log</h3>
+            </div>
+            <div id="activity-log-container" style="display:flex; flex-direction:column; gap:0.75rem; font-size:0.8rem;">
+                <div style="color:var(--text-dark); text-align:center;">No recent events recorded.</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<!-- ChartJS CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+    let bottleneckChart = null;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        loadDashboardData();
+        // Polling every 5 seconds
+        setInterval(loadDashboardData, 5000);
+    });
+
+    function loadDashboardData() {
+        fetch('/api/analytics/data')
+            .then(res => res.json())
+            .then(data => {
+                // 1. Update KPIs
+                document.getElementById('kpi-rate').innerText = `${data.kpis.fulfillment_rate}%`;
+                document.getElementById('kpi-shortages').innerText = data.kpis.low_stock_count;
+                document.getElementById('kpi-pending').innerText = data.stages.Allocated + data.stages.Picking + data.stages.Packing + data.stages['Quality Check'];
+                document.getElementById('kpi-damaged').innerText = data.kpis.damaged_reported;
+
+                // 2. Render Chart
+                renderBottleneckChart(data.bottleneck_durations);
+
+                // 3. Render Activities Feed
+                const activityFeed = document.getElementById('activity-log-container');
+                activityFeed.innerHTML = '';
+                if (data.recent_activities.length === 0) {
+                    activityFeed.innerHTML = `<div style="color:var(--text-dark); text-align:center;">No recent events.</div>`;
+                } else {
+                    data.recent_activities.forEach(act => {
+                        let iconClass = 'fa-arrow-right-arrow-left';
+                        let colorClass = 'var(--text-muted)';
+                        if (act.change_type === 'Allocation') { iconClass = 'fa-bookmark'; colorClass = 'var(--clr-primary)'; }
+                        else if (act.change_type === 'Deallocation') { iconClass = 'fa-right-from-bracket'; colorClass = 'var(--clr-danger)'; }
+                        else if (act.change_type === 'Stock In') { iconClass = 'fa-plus'; colorClass = 'var(--clr-success)'; }
+                        else if (act.change_type === 'Damage') { iconClass = 'fa-skull-crossbones'; colorClass = 'var(--clr-danger)'; }
+                        else if (act.change_type === 'Fulfillment') { iconClass = 'fa-truck'; colorClass = 'var(--clr-success)'; }
+
+                        const ts = new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+                        const activityItem = `
+                            <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:0.5rem; border-bottom:1px solid var(--border-color);">
+                                <div style="display:flex; align-items:center; gap:0.5rem;">
+                                    <i class="fa-solid ${iconClass}" style="color:${colorClass}; width:16px;"></i>
+                                    <div>
+                                        <div style="font-weight:600;">${act.change_type}</div>
+                                        <div style="color:var(--text-muted); font-size:0.75rem;">${act.product_name} (${act.quantity} units)</div>
+                                    </div>
+                                </div>
+                                <span style="color:var(--text-dark); font-size:0.75rem;">${ts}</span>
+                            </div>
+                        `;
+                        activityFeed.insertAdjacentHTML('beforeend', activityItem);
+                    });
+                }
+            });
+
+        // Load Pending Stock Exceptions
+        fetch('/api/orders?status=Pending')
+            .then(res => res.json())
+            .then(orders => {
+                const container = document.getElementById('exception-container');
+                container.innerHTML = '';
+
+                // Filter only orders that actually have shortages (since orders in status Pending represent allocation bottlenecks)
+                if (orders.length === 0) {
+                    container.innerHTML = `
+                        <div style="text-align: center; padding: 2rem; color: var(--text-dark);">
+                            <i class="fa-solid fa-circle-check" style="font-size: 3rem; margin-bottom: 1rem; color: var(--clr-success);"></i>
+                            <p>No active allocation exceptions. All orders are fully allocated!</p>
+                        </div>
+                    `;
+                    return;
+                }
+
+                orders.forEach(o => {
+                    // Check item list for shortages
+                    const shortageItems = o.items.filter(item => item.quantity > item.allocated_qty);
+                    if (shortageItems.length === 0) return; // Order is waiting for manual trigger but no specific shortage
+
+                    let itemSummary = shortageItems.map(si => {
+                        const missing = si.quantity - si.allocated_qty;
+                        return `<span style="color:var(--clr-danger); font-weight:600;">${si.name}</span> (Need: ${si.quantity}, Alloc: ${si.allocated_qty})`;
+                    }).join(', ');
+
+                    let priorityClass = '';
+                    switch (o.priority) {
+                        case 'Normal': priorityClass = 'priority-normal'; break;
+                        case 'Express': priorityClass = 'priority-express'; break;
+                        case 'Urgent': priorityClass = 'priority-urgent'; break;
+                    }
+
+                    // Steal check: is there a normal order with allocated stock of these items?
+                    // We will check dynamically in the UI. For the hackathon layout, we show the steal action.
+                    let reallocateBtn = '';
+                    if (o.priority === 'Urgent' || o.priority === 'Express') {
+                        reallocateBtn = `
+                            <button class="btn btn-danger btn-sm" onclick="resolveException(${o.id}, 'reallocate')">
+                                <i class="fa-solid fa-hand-holding-hand"></i> Steal Normal Stock
+                            </button>
+                        `;
+                    }
+
+                    const exceptionCard = `
+                        <div class="exception-item">
+                            <div class="exception-top">
+                                <div class="exception-title">
+                                    <i class="fa-solid fa-triangle-exclamation" style="color:var(--clr-danger);"></i>
+                                    <span>Stock Shortage: <strong style="color:var(--clr-primary);">${o.order_number}</strong> (${o.customer_name})</span>
+                                </div>
+                                <span class="badge ${priorityClass}">${o.priority}</span>
+                            </div>
+                            <div style="font-size: 0.8rem; line-height:1.4;">
+                                <strong>Issue:</strong> Insufficient stock for ${itemSummary}.
+                            </div>
+                            <div class="exception-actions">
+                                ${reallocateBtn}
+                                <button class="btn btn-primary btn-sm" onclick="resolveException(${o.id}, 'partial')">
+                                    <i class="fa-solid fa-scissors"></i> Split & Ship Available
+                                </button>
+                                <button class="btn btn-secondary btn-sm" onclick="resolveException(${o.id}, 'allocate')">
+                                    <i class="fa-solid fa-arrows-spin"></i> Retry Allocation
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                    container.insertAdjacentHTML('beforeend', exceptionCard);
+                });
+                
+                // If container is empty after filtering
+                if (container.children.length === 0) {
+                    container.innerHTML = `
+                        <div style="text-align: center; padding: 2rem; color: var(--text-dark);">
+                            <i class="fa-solid fa-circle-check" style="font-size: 3rem; margin-bottom: 1rem; color: var(--clr-success);"></i>
+                            <p>No active allocation exceptions. All orders are fully allocated!</p>
+                        </div>
+                    `;
+                }
+            });
+    }
+
+    function resolveException(orderId, action) {
+        let endpoint = '';
+        if (action === 'reallocate') endpoint = `/api/orders/${orderId}/reallocate`;
+        else if (action === 'partial') endpoint = `/api/orders/${orderId}/partial-ship`;
+        else if (action === 'allocate') endpoint = `/api/orders/allocate`;
+
+        const config = {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        };
+        if (action === 'allocate') config.body = JSON.stringify({ order_id: orderId });
+
+        fetch(endpoint, config)
+            .then(res => res.json())
+            .then(res => {
+                alert(res.message || (res.success ? "Action processed successfully!" : "Failed to execute."));
+                loadDashboardData();
+            })
+            .catch(err => console.error("Error executing manager action: ", err));
+    }
+
+    function renderBottleneckChart(durations) {
+        const labels = ['Pending (Allocating)', 'Allocated', 'Picking', 'Packing', 'Quality Check'];
+        const values = [
+            durations.Pending || 0,
+            durations.Allocated || 0,
+            durations.Picking || 0,
+            durations.Packing || 0,
+            durations['Quality Check'] || 0
+        ];
+
+        if (bottleneckChart) {
+            bottleneckChart.data.datasets[0].data = values;
+            bottleneckChart.update();
+            return;
+        }
+
+        const ctx = document.getElementById('bottleneck-chart').getContext('2d');
+        bottleneckChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Average Processing Time (Seconds)',
+                    data: values,
+                    backgroundColor: [
+                        'rgba(244, 63, 94, 0.45)', // Pending (Rose)
+                        'rgba(99, 102, 241, 0.45)', // Allocated (Indigo)
+                        'rgba(245, 158, 11, 0.45)', // Picking (Amber)
+                        'rgba(6, 182, 212, 0.45)',  // Packing (Cyan)
+                        'rgba(16, 185, 129, 0.45)'  // QC (Emerald)
+                    ],
+                    borderColor: [
+                        '#f43f5e', '#6366f1', '#f59e0b', '#06b6d4', '#10b981'
+                    ],
+                    borderWidth: 1.5,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                indexAxis: 'y',
+                scales: {
+                    x: {
+                        grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                        ticks: { color: '#9ca3af' }
+                    },
+                    y: {
+                        grid: { display: false },
+                        ticks: { color: '#9ca3af', font: { family: 'Outfit', size: 11 } }
+                    }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+    }
+
+    function triggerSimulation(action) {
+        fetch('/api/system/simulate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: action })
+        })
+        .then(res => res.json())
+        .then(res => {
+            alert(res.message);
+            loadDashboardData();
+        })
+        .catch(err => console.error("Error simulation action: ", err));
+    }
+</script>
+{% endblock %}

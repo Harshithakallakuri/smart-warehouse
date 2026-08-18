@@ -1,0 +1,645 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<!-- Tab Navigation for Fulfillment Sub-stages -->
+<div style="display: flex; gap: 1rem; border-bottom: 1px solid var(--border-color); padding-bottom: 1rem; margin-bottom: 1.5rem;">
+    <button id="tab-btn-picking" class="btn btn-primary" onclick="switchStageTab('picking')">
+        <i class="fa-solid fa-dolly"></i> Picking Queue
+    </button>
+    <button id="tab-btn-packing" class="btn btn-secondary" onclick="switchStageTab('packing')">
+        <i class="fa-solid fa-box"></i> Packing Station
+    </button>
+    <button id="tab-btn-dispatch" class="btn btn-secondary" onclick="switchStageTab('dispatch')">
+        <i class="fa-solid fa-truck-ramp-box"></i> Dispatch Desk
+    </button>
+</div>
+
+<!-- SECTION 1: PICKING QUEUE -->
+<div id="section-picking" class="fulfillment-section">
+    <div class="panel">
+        <div class="panel-header">
+            <h3 class="panel-title"><i class="fa-solid fa-route"></i> Path-Optimized Picking Route</h3>
+            <span style="font-size:0.8rem; color:var(--clr-warning); font-weight:600;">
+                <i class="fa-solid fa-circle-info"></i> Sorted by Zone & Shelf to minimize travel distance
+            </span>
+        </div>
+        
+        <div class="table-responsive">
+            <table class="custom-table">
+                <thead>
+                    <tr>
+                        <th>Location</th>
+                        <th>Product Info</th>
+                        <th>SKU</th>
+                        <th>Qty Needed</th>
+                        <th>Order Ref</th>
+                        <th style="text-align:right;">Picking Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="picking-route-body">
+                    <tr>
+                        <td colspan="6" style="text-align:center; color:var(--text-dark); padding:2rem;">No items currently in picking queue. Start by marking an Allocated order as "Send to Pick".</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- SECTION 2: PACKING STATION -->
+<div id="section-packing" class="fulfillment-section hidden">
+    <div class="workflow-split">
+        <!-- Order Selector & Packing items list -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-box-open"></i> Orders Awaiting Packaging</h3>
+            </div>
+            
+            <div class="form-group">
+                <label class="form-label">Select Order to Pack</label>
+                <select id="packing-order-select" class="form-input" onchange="loadPackingOrderDetails()">
+                    <option value="">-- Choose Order --</option>
+                </select>
+            </div>
+
+            <div id="packing-details-area" class="hidden">
+                <h4 style="font-size:0.85rem; text-transform:uppercase; color:var(--text-muted); margin-bottom:0.75rem;">Packing Checklist</h4>
+                <div class="table-responsive">
+                    <table class="custom-table" style="font-size:0.8rem;">
+                        <thead>
+                            <tr>
+                                <th>SKU</th>
+                                <th>Name</th>
+                                <th>Quantity</th>
+                                <th>Pack Check</th>
+                            </tr>
+                        </thead>
+                        <tbody id="packing-items-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Box Recommendation & Quality Control -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-square-poll-vertical"></i> Container & Quality Control</h3>
+            </div>
+            
+            <div id="packing-controls-area" class="hidden">
+                <div>
+                    <span style="font-size:0.85rem; color:var(--text-muted);">Smart Container Advisor:</span>
+                    <div class="box-selectors">
+                        <div id="box-sm" class="box-option">
+                            <i class="fa-solid fa-box-archive"></i>
+                            <div>Small Box</div>
+                            <span style="font-size:0.7rem; color:var(--text-muted);">(1-2 items)</span>
+                        </div>
+                        <div id="box-md" class="box-option">
+                            <i class="fa-solid fa-box"></i>
+                            <div>Medium Box</div>
+                            <span style="font-size:0.7rem; color:var(--text-muted);">(3-5 items)</span>
+                        </div>
+                        <div id="box-lg" class="box-option">
+                            <i class="fa-solid fa-box-open"></i>
+                            <div>Large Box</div>
+                            <span style="font-size:0.7rem; color:var(--text-muted);">(6+ items)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="margin-top:1.5rem; border-top:1px solid var(--border-color); padding-top:1rem;">
+                    <span style="font-size:0.85rem; color:var(--text-muted); display:block; margin-bottom:0.5rem;">Quality Checklist:</span>
+                    
+                    <label class="qc-check-item">
+                        <input type="checkbox" id="qc-item-1" style="display:none;" onchange="validateQCChecklists()">
+                        <span class="qc-checkbox"><i class="fa-solid fa-check"></i></span>
+                        <span style="font-size:0.85rem;">All quantities verified against order manifest</span>
+                    </label>
+                    <label class="qc-check-item">
+                        <input type="checkbox" id="qc-item-2" style="display:none;" onchange="validateQCChecklists()">
+                        <span class="qc-checkbox"><i class="fa-solid fa-check"></i></span>
+                        <span style="font-size:0.85rem;">Physical inspection complete (No visible item damages)</span>
+                    </label>
+                    <label class="qc-check-item">
+                        <input type="checkbox" id="qc-item-3" style="display:none;" onchange="validateQCChecklists()">
+                        <span class="qc-checkbox"><i class="fa-solid fa-check"></i></span>
+                        <span style="font-size:0.85rem;">Security seal and shipping wrap properly applied</span>
+                    </label>
+                </div>
+
+                <div style="margin-top:1.5rem;">
+                    <button id="btn-approve-qc" class="btn btn-success" style="width:100%;" disabled onclick="approvePackingQC()">
+                        <i class="fa-solid fa-circle-check"></i> Approve & Pass to Quality Check
+                    </button>
+                </div>
+            </div>
+            
+            <div id="packing-empty-state" style="text-align:center; padding:3rem; color:var(--text-dark);">
+                <i class="fa-solid fa-people-carry-box" style="font-size:3rem; margin-bottom:1rem;"></i>
+                <p>Select a packing order on the left to start containerization and QC audits.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- SECTION 3: DISPATCH DESK -->
+<div id="section-dispatch" class="fulfillment-section hidden">
+    <div class="workflow-split">
+        <!-- Orders list to dispatch -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-dolly"></i> QC Approved Orders</h3>
+            </div>
+            
+            <div class="form-group">
+                <label class="form-label">Select Order to Dispatch</label>
+                <select id="dispatch-order-select" class="form-input" onchange="loadDispatchOrderDetails()">
+                    <option value="">-- Choose Order --</option>
+                </select>
+            </div>
+
+            <div id="dispatch-info-area" class="hidden" style="font-size:0.85rem; display:flex; flex-direction:column; gap:0.75rem;">
+                <div style="border-bottom:1px solid var(--border-color); padding-bottom:0.5rem; font-weight:700; color:var(--clr-primary);">
+                    Fulfillment Summary:
+                </div>
+                <div>
+                    <span style="color:var(--text-muted);">Consignee Customer:</span>
+                    <div id="dispatch-summary-customer" style="font-weight:600;">-</div>
+                </div>
+                <div>
+                    <span style="color:var(--text-muted);">Order Items count:</span>
+                    <div id="dispatch-summary-qty" style="font-weight:600;">-</div>
+                </div>
+                <div>
+                    <span style="color:var(--text-muted);">Order Priority:</span>
+                    <div id="dispatch-summary-priority" style="margin-top:0.25rem;"><span class="badge">-</span></div>
+                </div>
+                <div class="form-group" style="margin-top:0.5rem;">
+                    <label class="form-label">Assign Shipping Carrier</label>
+                    <select id="dispatch-carrier-select" class="form-input">
+                        <option value="Smart物流-Express">Smart物流 - VIP Express Delivery</option>
+                        <option value="FedEx-Ground">FedEx - Ground Standard</option>
+                        <option value="UPS-Expedited">UPS - Expedited Logistics</option>
+                        <option value="DHL-Global">DHL - Global Air Mail</option>
+                    </select>
+                </div>
+                <button class="btn btn-primary" style="width:100%; margin-top:0.5rem;" onclick="finalizeDispatch()">
+                    <i class="fa-solid fa-truck-ramp-box"></i> Finalize Dispatch & Ship
+                </button>
+            </div>
+        </div>
+
+        <!-- Dynamic shipping label layout -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3 class="panel-title"><i class="fa-solid fa-ticket"></i> Shipping Label Preview</h3>
+            </div>
+            
+            <div id="dispatch-label-area" class="hidden">
+                <div class="shipping-label-preview">
+                    <div style="display:flex; justify-content:space-between; border-bottom:2px solid #000; padding-bottom:0.5rem; font-weight:700;">
+                        <span>SMART-STOCK INC.</span>
+                        <span id="label-priority-tag">EXPRESS</span>
+                    </div>
+                    <div style="margin: 0.5rem 0; font-size:0.75rem;">
+                        <strong>FROM:</strong><br>
+                        SmartStock Main Hub<br>
+                        Zone Alpha Cargo Deck, IN 46201
+                    </div>
+                    <div style="margin: 0.5rem 0; font-size:0.75rem; border-top:1px dashed #000; padding-top:0.5rem;">
+                        <strong>SHIP TO:</strong><br>
+                        <span id="label-customer-name">Liam Thompson</span><br>
+                        Customer Delivery Node<br>
+                        Simulated Address (E-Shop Checkout)
+                    </div>
+                    <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:0.25rem 0; margin:0.5rem 0; font-size:0.75rem; display:flex; justify-content:space-between;">
+                        <span>WEIGHT: 3.5 LBS</span>
+                        <span id="label-box-size">BOX: MB</span>
+                    </div>
+                    <!-- Pure CSS barcode lines -->
+                    <div class="barcode-css">
+                        <span class="w-2"></span>
+                        <span class="w-1"></span>
+                        <span class="w-3"></span>
+                        <span class="w-1"></span>
+                        <span class="w-2"></span>
+                        <span class="w-4"></span>
+                        <span class="w-1"></span>
+                        <span class="w-3"></span>
+                        <span class="w-2"></span>
+                        <span class="w-1"></span>
+                        <span class="w-4"></span>
+                        <span class="w-2"></span>
+                        <span class="w-1"></span>
+                        <span class="w-3"></span>
+                    </div>
+                    <div style="text-align:center; font-weight:700; font-size:0.7rem; margin-top:0.25rem;" id="label-barcode-text">
+                        *ORD-000000-SC1*
+                    </div>
+                </div>
+            </div>
+            
+            <div id="dispatch-empty-state" style="text-align:center; padding:3rem; color:var(--text-dark);">
+                <i class="fa-solid fa-stamp" style="font-size:3rem; margin-bottom:1rem;"></i>
+                <p>Select a QC approved order on the left to print its customized logistics shipping label.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Damage Report Modal (Picking Exceptions) -->
+<div id="damage-modal" class="modal-backdrop hidden">
+    <div class="modal-content">
+        <div style="display:flex; align-items:center; gap:0.5rem; color:var(--clr-danger); font-size:1.15rem; font-weight:700; margin-bottom:1rem;">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <span>Report Damaged/Missing Item</span>
+        </div>
+        
+        <input type="hidden" id="damage-item-id">
+        <input type="hidden" id="damage-product-id">
+        <input type="hidden" id="damage-order-id">
+        
+        <div class="form-group">
+            <label class="form-label">Product</label>
+            <input type="text" id="damage-product-name" class="form-input" disabled style="opacity:0.7;">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Quantity Damaged</label>
+            <input type="number" id="damage-qty" class="form-input" min="1" value="1">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Operational Notes</label>
+            <textarea id="damage-notes" class="form-input" placeholder="e.g. Scratched screen, liquid leakage, shelf stock discrepancy" rows="3"></textarea>
+        </div>
+        
+        <div class="modal-footer">
+            <button class="btn btn-secondary btn-sm" onclick="closeDamageModal()">Cancel</button>
+            <button class="btn btn-danger btn-sm" onclick="submitDamageReport()">Submit Damage Exception</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let activeStage = 'picking';
+    let pickingItemsList = [];
+    let activePackingOrder = null;
+    let activeDispatchOrder = null;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        switchStageTab('picking');
+    });
+
+    function switchStageTab(stage) {
+        activeStage = stage;
+        
+        // Toggle buttons active classes
+        document.getElementById('tab-btn-picking').className = (stage === 'picking') ? 'btn btn-primary' : 'btn btn-secondary';
+        document.getElementById('tab-btn-packing').className = (stage === 'packing') ? 'btn btn-primary' : 'btn btn-secondary';
+        document.getElementById('tab-btn-dispatch').className = (stage === 'dispatch') ? 'btn btn-primary' : 'btn btn-secondary';
+
+        // Toggle sections visibility
+        document.getElementById('section-picking').className = (stage === 'picking') ? 'fulfillment-section' : 'fulfillment-section hidden';
+        document.getElementById('section-packing').className = (stage === 'packing') ? 'fulfillment-section' : 'fulfillment-section hidden';
+        document.getElementById('section-dispatch').className = (stage === 'dispatch') ? 'fulfillment-section' : 'fulfillment-section hidden';
+
+        // Load data corresponding to tab
+        if (stage === 'picking') loadPickingQueue();
+        else if (stage === 'packing') loadPackingQueue();
+        else if (stage === 'dispatch') loadDispatchQueue();
+    }
+
+    // --- PICKING CODE ---
+    function loadPickingQueue() {
+        fetch('/api/orders/picking-path')
+            .then(res => res.json())
+            .then(items => {
+                pickingItemsList = items;
+                const tbody = document.getElementById('picking-route-body');
+                tbody.innerHTML = '';
+
+                if (items.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-dark); padding:2rem;">No items currently in picking queue. Start by marking an Allocated order as "Send to Pick".</td></tr>`;
+                    return;
+                }
+
+                items.forEach(item => {
+                    let priorityBadge = '';
+                    if (item.priority === 'Urgent') priorityBadge = '<span class="badge priority-urgent">Urgent</span>';
+                    else if (item.priority === 'Express') priorityBadge = '<span class="badge priority-express">Express</span>';
+                    else priorityBadge = '<span class="badge priority-normal">Normal</span>';
+
+                    const tr = `
+                        <tr id="picker-row-${item.item_id}">
+                            <td><span style="color:var(--clr-warning); font-weight:700;">${item.zone} / ${item.shelf}</span></td>
+                            <td style="font-weight:600;">${item.name}</td>
+                            <td>${item.sku}</td>
+                            <td><span class="picker-qty">${item.quantity}</span></td>
+                            <td><strong>${item.order_number}</strong> ${priorityBadge}</td>
+                            <td style="text-align:right;">
+                                <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+                                    <button class="btn btn-success btn-sm" onclick="markPicked(${item.item_id})">
+                                        <i class="fa-solid fa-check"></i> Picked
+                                    </button>
+                                    <button class="btn btn-danger btn-sm" onclick="openDamageModal(${item.item_id}, ${item.product_id}, ${item.order_id}, '${item.name.replace(/'/g, "\\'")}')">
+                                        <i class="fa-solid fa-circle-xmark"></i> Damage
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                    tbody.insertAdjacentHTML('beforeend', tr);
+                });
+            });
+    }
+
+    function markPicked(itemId) {
+        fetch('/api/orders/mark-picked', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ item_id: itemId })
+        })
+        .then(res => res.json())
+        .then(res => {
+            if (res.success) {
+                // Remove row with simple animation
+                const row = document.getElementById(`picker-row-${itemId}`);
+                if (row) {
+                    row.style.transition = 'all 0.3s ease';
+                    row.style.opacity = '0';
+                    setTimeout(() => {
+                        row.remove();
+                        checkOrderPickingCompletion();
+                    }, 300);
+                }
+            }
+        });
+    }
+
+    function checkOrderPickingCompletion() {
+        // Automatically scan orders in Picking, and if all their items are status 'Picked', move them to Packing
+        fetch('/api/orders?status=Picking')
+            .then(res => res.json())
+            .then(orders => {
+                orders.forEach(o => {
+                    const unpicked = o.items.filter(item => item.status !== 'Picked' && item.allocated_qty > 0);
+                    if (unpicked.length === 0) {
+                        // Order is fully picked! Auto advance to Packing
+                        fetch(`/api/orders/${o.id}/update-status`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: 'Packing' })
+                        })
+                        .then(res => res.json())
+                        .then(res => {
+                            console.log(`Auto advanced Order ${o.order_number} to Packing.`);
+                            loadPickingQueue();
+                        });
+                    }
+                });
+            });
+    }
+
+    function openDamageModal(itemId, prodId, orderId, prodName) {
+        document.getElementById('damage-item-id').value = itemId;
+        document.getElementById('damage-product-id').value = prodId;
+        document.getElementById('damage-order-id').value = orderId;
+        document.getElementById('damage-product-name').value = prodName;
+        document.getElementById('damage-qty').value = 1;
+        document.getElementById('damage-notes').value = '';
+        
+        document.getElementById('damage-modal').classList.remove('hidden');
+    }
+
+    function closeDamageModal() {
+        document.getElementById('damage-modal').classList.add('hidden');
+    }
+
+    function submitDamageReport() {
+        const prodId = document.getElementById('damage-product-id').value;
+        const orderId = document.getElementById('damage-order-id').value;
+        const qty = document.getElementById('damage-qty').value;
+        const notes = document.getElementById('damage-notes').value;
+
+        fetch('/api/products/report-damage', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: prodId,
+                order_id: orderId,
+                quantity: qty,
+                notes: notes
+            })
+        })
+        .then(res => res.json())
+        .then(res => {
+            alert(res.message);
+            closeDamageModal();
+            loadPickingQueue();
+        });
+    }
+
+    // --- PACKING CODE ---
+    function loadPackingQueue() {
+        fetch('/api/orders?status=Packing')
+            .then(res => res.json())
+            .then(orders => {
+                const select = document.getElementById('packing-order-select');
+                select.innerHTML = '<option value="">-- Choose Order --</option>';
+                
+                orders.forEach(o => {
+                    select.insertAdjacentHTML('beforeend', `<option value="${o.id}">${o.order_number} (${o.customer_name})</option>`);
+                });
+                
+                document.getElementById('packing-details-area').classList.add('hidden');
+                document.getElementById('packing-controls-area').classList.add('hidden');
+                document.getElementById('packing-empty-state').classList.remove('hidden');
+            });
+    }
+
+    function loadPackingOrderDetails() {
+        const orderId = document.getElementById('packing-order-select').value;
+        if (!orderId) {
+            document.getElementById('packing-details-area').classList.add('hidden');
+            document.getElementById('packing-controls-area').classList.add('hidden');
+            document.getElementById('packing-empty-state').classList.remove('hidden');
+            return;
+        }
+
+        fetch('/api/orders?status=Packing')
+            .then(res => res.json())
+            .then(orders => {
+                const o = orders.find(ord => ord.id == orderId);
+                if (!o) return;
+
+                activePackingOrder = o;
+
+                document.getElementById('packing-empty-state').classList.add('hidden');
+                document.getElementById('packing-details-area').classList.remove('hidden');
+                document.getElementById('packing-controls-area').classList.remove('hidden');
+
+                // Render packing items table
+                const tbody = document.getElementById('packing-items-body');
+                tbody.innerHTML = '';
+                
+                let totalItemsCount = 0;
+
+                o.items.forEach(item => {
+                    totalItemsCount += item.allocated_qty;
+                    const tr = `
+                        <tr>
+                            <td style="font-weight:700;">${item.sku}</td>
+                            <td>${item.name}</td>
+                            <td><strong>${item.allocated_qty}</strong> units</td>
+                            <td>
+                                <label class="qc-check-item" style="margin:0;">
+                                    <input type="checkbox" class="pack-confirm-item" style="display:none;" onchange="validateQCChecklists()">
+                                    <span class="qc-checkbox" style="width:16px; height:16px; border-radius:3px;"><i class="fa-solid fa-check" style="font-size:0.6rem;"></i></span>
+                                </label>
+                            </td>
+                        </tr>
+                    `;
+                    tbody.insertAdjacentHTML('beforeend', tr);
+                });
+
+                // Auto recommend box sizes
+                document.querySelectorAll('.box-option').forEach(el => el.classList.remove('selected'));
+                if (totalItemsCount <= 2) {
+                    document.getElementById('box-sm').classList.add('selected');
+                } else if (totalItemsCount <= 5) {
+                    document.getElementById('box-md').classList.add('selected');
+                } else {
+                    document.getElementById('box-lg').classList.add('selected');
+                }
+
+                // Reset QC checkboxes
+                document.getElementById('qc-item-1').checked = false;
+                document.getElementById('qc-item-2').checked = false;
+                document.getElementById('qc-item-3').checked = false;
+                document.querySelectorAll('.qc-checkbox').forEach(box => {
+                    box.style.background = '';
+                    box.style.borderColor = '';
+                });
+
+                validateQCChecklists();
+            });
+    }
+
+    function validateQCChecklists() {
+        const items = document.querySelectorAll('.pack-confirm-item');
+        let allItemsPacked = true;
+        items.forEach(item => {
+            if (!item.checked) allItemsPacked = false;
+        });
+
+        const qc1 = document.getElementById('qc-item-1').checked;
+        const qc2 = document.getElementById('qc-item-2').checked;
+        const qc3 = document.getElementById('qc-item-3').checked;
+
+        const submitBtn = document.getElementById('btn-approve-qc');
+
+        if (allItemsPacked && qc1 && qc2 && qc3) {
+            submitBtn.disabled = false;
+        } else {
+            submitBtn.disabled = true;
+        }
+    }
+
+    function approvePackingQC() {
+        if (!activePackingOrder) return;
+        
+        fetch(`/api/orders/${activePackingOrder.id}/update-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'Quality Check' })
+        })
+        .then(res => res.json())
+        .then(res => {
+            alert("Order packing complete. Sent to dispatch quality inspection.");
+            loadPackingQueue();
+        });
+    }
+
+    // --- DISPATCH CODE ---
+    function loadDispatchQueue() {
+        fetch('/api/orders?status=Quality Check')
+            .then(res => res.json())
+            .then(orders => {
+                const select = document.getElementById('dispatch-order-select');
+                select.innerHTML = '<option value="">-- Choose Order --</option>';
+                
+                orders.forEach(o => {
+                    select.insertAdjacentHTML('beforeend', `<option value="${o.id}">${o.order_number} (${o.customer_name})</option>`);
+                });
+                
+                document.getElementById('dispatch-info-area').classList.add('hidden');
+                document.getElementById('dispatch-label-area').classList.add('hidden');
+                document.getElementById('dispatch-empty-state').classList.remove('hidden');
+            });
+    }
+
+    function loadDispatchOrderDetails() {
+        const orderId = document.getElementById('dispatch-order-select').value;
+        if (!orderId) {
+            document.getElementById('dispatch-info-area').classList.add('hidden');
+            document.getElementById('dispatch-label-area').classList.add('hidden');
+            document.getElementById('dispatch-empty-state').classList.remove('hidden');
+            return;
+        }
+
+        fetch('/api/orders?status=Quality Check')
+            .then(res => res.json())
+            .then(orders => {
+                const o = orders.find(ord => ord.id == orderId);
+                if (!o) return;
+
+                activeDispatchOrder = o;
+
+                document.getElementById('dispatch-empty-state').classList.add('hidden');
+                document.getElementById('dispatch-info-area').classList.remove('hidden');
+                document.getElementById('dispatch-label-area').classList.remove('hidden');
+
+                // Summary details
+                document.getElementById('dispatch-summary-customer').innerText = o.customer_name;
+                document.getElementById('dispatch-summary-qty').innerText = `${o.total_items} items`;
+
+                const priorityBadge = document.getElementById('dispatch-summary-priority');
+                priorityBadge.innerHTML = '';
+                let priorityClass = '';
+                if (o.priority === 'Urgent') priorityClass = 'priority-urgent';
+                else if (o.priority === 'Express') priorityClass = 'priority-express';
+                else priorityClass = 'priority-normal';
+                priorityBadge.insertAdjacentHTML('beforeend', `<span class="badge ${priorityClass}">${o.priority}</span>`);
+
+                // Shipping Label Render
+                document.getElementById('label-priority-tag').innerText = o.priority.toUpperCase();
+                document.getElementById('label-customer-name').innerText = o.customer_name;
+                document.getElementById('label-barcode-text').innerText = `*${o.order_number}*`;
+
+                let totalQty = o.total_items;
+                let boxSizeStr = 'SB';
+                if (totalQty > 2 && totalQty <= 5) boxSizeStr = 'MB';
+                else if (totalQty > 5) boxSizeStr = 'LB';
+                document.getElementById('label-box-size').innerText = `BOX: ${boxSizeStr}`;
+            });
+    }
+
+    function finalizeDispatch() {
+        if (!activeDispatchOrder) return;
+        const carrier = document.getElementById('dispatch-carrier-select').value;
+        
+        fetch(`/api/orders/${activeDispatchOrder.id}/update-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'Dispatched' })
+        })
+        .then(res => res.json())
+        .then(res => {
+            alert(`Order dispatched successfully via carrier: ${carrier}! Physical inventory updated.`);
+            loadDispatchQueue();
+        });
+    }
+</script>
+{% endblock %}
